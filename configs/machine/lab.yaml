@@ -1,0 +1,6 @@
+profile: lab
+seed: 0
+refuse_dirty: true
+subset: null
+# Fill hardware-specific values only after env-report on the lab PC.
+model: {}
