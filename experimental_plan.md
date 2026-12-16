@@ -4,7 +4,7 @@ Execution plan for [`proposal.md`](proposal.md). Written so that a coding agent 
 
 | | |
 | --- | --- |
-| Status | Draft v0.2, 2026-12-16. Nothing here has been run. |
+| Status | Draft v0.2, 2026-12-16. See the README and reports/deviations.md for implementation status. |
 | Reading order | Sections 1 to 3 (ground rules), then the phase you are working on |
 
 **Provenance of what is in this file.** Unless a line cites a paper or repository, every number, default, file layout, prompt and hyperparameter below is *proposed by this plan* and is a starting point, not an established value. External facts that were not re-checked when this file was written are marked **(verify)**; check them against the primary source before relying on them.
@@ -47,7 +47,7 @@ Notes for the 8 GB card:
 
 - RTX 20-series cards have no native bfloat16. Use `torch.float16`. If a model produces NaNs in fp16, record it and move on; correctness is established on the lab PC.
 - Load MLLMs with 4-bit weights (bitsandbytes NF4, compute dtype float16) and batch size 1.
-- Qwen2.5-VL takes `min_pixels` and `max_pixels` to bound the number of visual tokens **(verify against the model card)**. Start `dev` at `max_pixels = 448 * 448` and raise it only while peak VRAM stays under about 7 GB.
+- Qwen2.5-VL takes `min_pixels` and `max_pixels` to bound the number of visual tokens ([3B model card](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct)). Start `dev` at `max_pixels = 448 * 448` and raise it only while peak VRAM stays under about 7 GB.
 - If the machine runs Windows and bitsandbytes will not load, use WSL2 or skip the MLLM smoke test and run it with the 3B model in fp16 at a lower resolution cap.
 
 ---
@@ -81,19 +81,19 @@ All quantities are relative, so no millimetre calibration is needed. Computed on
 
 | Symbol | Name | Definition | Range |
 | --- | --- | --- | --- |
-| `length_ratio` | Longest defect length | Maximum Feret diameter over defect components, divided by `ref_length` | 0 to about 1 |
+| `length_ratio` | Longest defect length | Maximum Feret diameter over counted defect components, divided by `ref_length` | 0 to about 1 |
 | `area_ratio` | Defect area | Defect pixels divided by `ref_area` | 0 to 1 |
 | `count` | Number of defects | Number of 8-connected defect components with area of at least `min_component_px` | 0, 1, 2, ... |
-| `edge_distance_ratio` | Distance to the part edge | Minimum, over defect pixels, of the Euclidean distance to the object boundary, divided by `ref_length`. Object categories only | 0 to about 0.5 |
+| `edge_distance_ratio` | Distance to the part edge | Minimum, over pixels of counted defect components, of the Euclidean distance to the object boundary, divided by `ref_length`. Object categories only | 0 to about 0.5 |
 
 Normalisers:
 
 - **Object categories:** `ref_length` = maximum Feret diameter of the object mask; `ref_area` = object-mask pixel count.
 - **Texture categories** (MVTec AD: carpet, grid, leather, tile, wood): `ref_length` = image width in pixels; `ref_area` = image pixel count. `edge_distance_ratio` is undefined and no question uses it.
 
-Defaults: `min_component_px = 16` (at native resolution). The *maximum Feret diameter* of a set of pixels is the largest distance between any two of its pixels; compute it on the convex hull.
+At native resolution, `min_component_px = 16`. Compute maximum Feret diameter on the convex hull using pixel centres for both defects and objects. Only counted components contribute to length, skeleton length and edge distance. All defect pixels contribute to area. Without counted components the three length and distance ratios are null. An anomaly with only subthreshold components has `tiny_only = true` and is eligible only for presence and area questions. An empty annotation for an anomaly is an error.
 
-Also record, but do not yet use in questions: `skeleton_length_ratio` (skeleton length of the largest component over `ref_length`), which is a better length for curved scratches.
+Also record, but do not yet use in questions: `skeleton_length_ratio` (provisional skeleton length of the largest counted component by area over `ref_length`), which is a better length for curved scratches.
 
 ### 3.2 Specifications and verdicts
 
@@ -186,9 +186,9 @@ caliper/
 ### 4.2 Environment
 
 - Python 3.10 or newer; one virtual environment per machine.
-- Core packages: `torch`, `torchvision`, `transformers`, `accelerate`, `bitsandbytes`, `qwen-vl-utils`, `peft`, `numpy`, `scipy`, `opencv-python`, `scikit-image`, `pandas`, `pyyaml`, `tqdm`, `pytest`, `ruff`.
-- Do not pin versions from memory. Install current releases, confirm the smoke test passes, then write the lock with `pip freeze > requirements.<profile>.lock` and commit it.
-- Qwen2.5-VL needs a recent `transformers` **(verify the minimum version on the model card)**.
+- Phase 0 and 1 use `numpy`, `opencv-python`, `scikit-image`, `pyyaml`, `pyarrow` (Parquet), `pytest` and `ruff`. Full project packages include `torch`, `torchvision`, `transformers`, `accelerate`, `bitsandbytes`, `qwen-vl-utils`, `peft`, `numpy`, `scipy`, `opencv-python`, `scikit-image`, `pandas`, `pyyaml`, `tqdm`, `pytest`, `ruff`.
+- Leave dependencies unpinned until the Phase 3 smoke test passes, then write the lock with `pip freeze > requirements.<profile>.lock` and commit it.
+- The [Qwen2.5-VL 3B model card](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct) recommends a current source build of `transformers` without specifying a numeric minimum.
 
 ### 4.3 Data locations
 
@@ -207,13 +207,13 @@ $CALIPER_DATA/mvtec_loco/<category>/test/{good,logical_anomalies,structural_anom
 $CALIPER_DATA/mvtec_loco/<category>/ground_truth/<anomaly_kind>/<stem>/*.png
 ```
 
-Sources **(verify URLs)**: MVTec AD and MVTec LOCO from the MVTec research datasets pages; VisA from the `amazon-science/spot-diff` repository; ShiftBench from `github.com/v-Farhad/ShiftBench`.
+Sources **(verify URLs)**: [MVTec AD](https://www.mvtec.com/research-teaching/datasets/mvtec-ad) and MVTec LOCO from the MVTec research datasets pages; VisA from the `amazon-science/spot-diff` repository; ShiftBench from `github.com/v-Farhad/ShiftBench`.
 
 VisA masks may encode several defect classes as different pixel values; binarise as `mask > 0` and record that choice.
 
 ### 4.4 The `dev` subset
 
-`configs/machine/dev.yaml` restricts every dataset adapter to a fixed, seeded subset: 3 MVTec AD categories (`metal_nut`, `hazelnut`, `carpet`: two objects and one texture), 10 defect images and 5 good images each. The subset list is written to `configs/machine/dev_subset.json` the first time and never regenerated, so smoke tests are stable.
+`configs/machine/dev.yaml` restricts every dataset adapter to a fixed, seeded subset: 3 MVTec AD categories (`metal_nut`, `hazelnut`, `carpet`: two objects and one texture), 10 defect images and 5 good images each. The subset list is written to `configs/machine/dev_subset.json` only on first validation of real MVTec AD and never regenerated. Synthetic tests use temporary directories and never create or commit the real manifest. Without data, exercise the commands on synthetic fixtures and leave real-data acceptance pending.
 
 ### 4.5 Commands that must exist at the end of phase 0
 
@@ -231,7 +231,7 @@ pytest -q                                             # nothing needs a GPU or a
 
 ### 5.1 Hard geometry (`geometry/hard.py`)
 
-Pure NumPy and OpenCV, CPU only, deterministic. This code defines the ground truth, the oracle, and inference-time measurement for every pipeline, so it is the most heavily tested file in the repository.
+Deterministic CPU NumPy and OpenCV, except for `skimage.morphology.skeletonize`. Sum distances between 8-adjacent skeleton pixels, counting each pair once (1 axial, sqrt(2) diagonal). This code defines the ground truth, the oracle, and inference-time measurement for every pipeline, so it is the most heavily tested file in the repository.
 
 ```python
 @dataclass(frozen=True)
@@ -264,7 +264,8 @@ Synthetic masks with answers known in closed form:
 | 1-px-wide line of length `L` at 0, 30, 45, 90 degrees | Feret `L` within 1.5 px |
 | `n` separated disks | `count == n` |
 | Two disks joined by a 1-px bridge | `count == 1` |
-| A component of 15 px with `min_component_px = 16` | Not counted, not in area of counted components (decide and document which; default: excluded from `count`, included in `area_ratio`) |
+| A component of 15 px with `min_component_px = 16` | Included in area only. Test alone and alongside a counted component |
+| Skeleton of a straight line at 0, 45, 90 degrees | Pixel-centre path length within 2 px |
 | Disk at known distance `d` from a square object's edge | `edge_distance` within 1 px of `d` |
 | Empty mask | `count == 0`, `area_ratio == 0`, `length_ratio is None` |
 | Rotation by 90 degrees and horizontal flip | All ratios unchanged |
@@ -283,17 +284,17 @@ Interface: `object_mask(image, dataset, category, backend) -> np.ndarray | None`
 
 Caching: object masks are written once to `$CALIPER_DATA/_derived/objectmask/<backend>/...png` and reused.
 
-**Quality check (human, 20 images per category):** write an overlay contact sheet with `python -m caliper.cli objectmask-sheet --data mvtec_ad --category metal_nut`. A category whose masks are visibly wrong on more than 2 of 20 images is either switched to another backend or treated as a texture category (image-width normaliser), and that choice is recorded in `configs/data/<dataset>.yaml`.
+**Quality check (human, 20 images per category on the lab PC with full data).** The 15-image dev subset is for testing the sheet command only. To review masks, write an overlay contact sheet with `python -m caliper.cli objectmask-sheet --data mvtec_ad --category metal_nut`. A category whose masks are visibly wrong on more than 2 of 20 images is either switched to another backend or treated as a texture category (image-width normaliser), and that choice is recorded in `configs/data/<dataset>.yaml`.
 
-Sensitivity check: recompute `length_ratio` and `area_ratio` with the object mask eroded and dilated by 2% of its Feret diameter. Report how many questions would flip. If more than 5% flip, object-mask noise is added to the label-noise filter.
+Sensitivity check: recompute `length_ratio` and `area_ratio` with the object mask eroded and dilated by 2% of its Feret diameter. In Phase 1 store signed changes (perturbed minus original) for both ratios and directions, with null for undefined or texture cases. In Phase 2 report how many questions would flip. If more than 5% flip, object-mask noise is added to the label-noise filter.
 
 ### 5.4 Ground-truth table
 
-`python -m caliper.cli build-gt --data mvtec_ad --machine <profile>` writes `gt/<dataset>.parquet`, one row per test image:
+`python -m caliper.cli build-gt --data mvtec_ad --machine <profile>` writes `$CALIPER_DATA/_derived/gt/<dataset>.parquet`, one row per test image:
 
-`image_id, dataset, category, defect_type, is_good, height, width, normalizer, objectmask_backend, {q}, {q}_eroded, {q}_dilated` for each quantity `q`, plus `largest_component_area_px` and `size_band` (section 10.3).
+`image_id, dataset, category, defect_type, is_good, height, width, normalizer, objectmask_backend, {q}, {q}_eroded, {q}_dilated` for each quantity `q`, plus `largest_component_area_px`, `size_band` (section 10.3), boolean `tiny_only`, and `{length_ratio,area_ratio}_object_{eroded,dilated}_delta` (section 5.3). The three `skeleton_length_ratio` columns are provisional. Defect perturbations use a 2-pixel disk with the object fixed. Object perturbations keep the defect fixed. Good images have `tiny_only = false`.
 
-**Acceptance:** unit tests pass; on the `dev` subset every anomalous image has `count >= 1`; a printed summary shows the distribution of each quantity per category. A human looks at 10 random overlays with the numbers drawn on them (`gt-sheet` command).
+**Acceptance:** unit tests pass; on the `dev` subset every anomalous image has `count >= 1` or `tiny_only = True`. Print the tiny-only total and the distribution of each quantity per category. A human looks at 10 random overlays with the numbers drawn on them (`gt-sheet` command).
 
 ### 5.5 MVTec LOCO
 
