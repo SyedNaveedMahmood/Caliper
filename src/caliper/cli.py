@@ -1,0 +1,41 @@
+"""Run from the checkout with python -m caliper.cli."""
+
+import argparse
+
+import yaml
+
+from caliper.config import load_config
+from caliper.data.mvtec_ad import MVTecAD
+from caliper.runlog import create_run
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m caliper.cli")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for name in ("env-report", "check-data"):
+        command = commands.add_parser(name)
+        command.add_argument("--machine", choices=("dev", "lab"), default="dev")
+        if name == "env-report":
+            command.add_argument("--allow-dirty", action="store_true")
+        else:
+            command.add_argument("--data", choices=("mvtec_ad",), required=True)
+    args = parser.parse_args(argv)
+    try:
+        config = load_config(args.machine, getattr(args, "data", None))
+        if args.command == "env-report":
+            path = create_run(config, args.command, allow_dirty=args.allow_dirty) / "env.json"
+            print(path.read_text(encoding="utf-8"), path)
+            return 0
+        data = MVTecAD.load(config)
+        good = sum(s.is_good for s in data.samples)
+        print(
+            f"train/good files: {data.train_good_count}, selected test: {len(data.samples)}, "
+            f"good: {good}, anomalous masks: {len(data.samples) - good}"
+        )
+    except (OSError, ValueError, TypeError, yaml.YAMLError) as error:
+        parser.error(str(error))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

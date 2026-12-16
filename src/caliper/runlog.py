@@ -32,19 +32,19 @@ def _version(package: str) -> str | None:
 
 def environment(config: Config) -> dict:
     status = _query("git", "status", "--porcelain")
-    info = dict(
-        profile=config.profile,
-        os=platform.platform(),
-        python=platform.python_version(),
-        git_commit=_query("git", "rev-parse", "HEAD"),
-        dirty=bool(status) if status is not None else None,
-        torch=_version("torch"),
-        transformers=_version("transformers"),
-        cuda=None,
-        gpu=None,
-        vram_mib=None,
-        bf16_supported=None,
-    )
+    info = {
+        "profile": config.profile,
+        "os": platform.platform(),
+        "python": platform.python_version(),
+        "git_commit": _query("git", "rev-parse", "HEAD"),
+        "dirty": bool(status) if status is not None else None,
+        "torch": _version("torch"),
+        "transformers": _version("transformers"),
+        "cuda": None,
+        "gpu": None,
+        "vram_mib": None,
+        "bf16_supported": None,
+    }
     device = _query(
         "nvidia-smi",
         "--query-gpu=name,memory.total,compute_cap,driver_version",

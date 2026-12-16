@@ -26,7 +26,7 @@ def test_merge(tmp_path, monkeypatch):
 def test_invalid_task(tmp_path, bad):
     task = tmp_path / "bad.yaml"
     task.write_text(bad)
-    with pytest.raises(ValueError):
+    with pytest.raises((TypeError, ValueError)):
         load_config(task=task)
 
 

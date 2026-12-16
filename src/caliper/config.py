@@ -46,7 +46,7 @@ def _merge(base: dict, updates: dict) -> dict:
 def _read(path: Path) -> dict:
     result = yaml.safe_load(path.read_text(encoding="utf-8"))
     if not isinstance(result, dict):
-        raise ValueError(f"Expected YAML mapping in {path}")
+        raise TypeError(f"Expected YAML mapping in {path}")
     return result
 
 
