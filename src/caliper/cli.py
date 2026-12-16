@@ -12,13 +12,15 @@ from caliper.runlog import create_run
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m caliper.cli")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("env-report", "check-data", "build-gt"):
+    for name in ("env-report", "check-data", "build-gt", "objectmask-sheet", "gt-sheet"):
         command = commands.add_parser(name)
         command.add_argument("--machine", choices=("dev", "lab"), default="dev")
         if name == "env-report":
             command.add_argument("--allow-dirty", action="store_true")
         else:
             command.add_argument("--data", choices=("mvtec_ad",), required=True)
+            if name == "objectmask-sheet":
+                command.add_argument("--category", required=True)
     args = parser.parse_args(argv)
     try:
         config = load_config(args.machine, getattr(args, "data", None))
@@ -31,6 +33,16 @@ def main(argv: list[str] | None = None) -> int:
             from caliper.ground_truth import build_gt
 
             print(build_gt(config, data.samples))
+            return 0
+        if args.command in {"objectmask-sheet", "gt-sheet"}:
+            from caliper.sheets import gt_sheet, objectmask_sheet
+
+            path = (
+                objectmask_sheet(config, data.samples, args.category)
+                if args.command == "objectmask-sheet"
+                else gt_sheet(config, data.samples)
+            )
+            print(path)
             return 0
         good = sum(s.is_good for s in data.samples)
         print(

@@ -2,7 +2,7 @@
 
 Research code for **Caliper**, a multimodal LLM that measures an industrial defect before judging it against a written specification, and **SpecInspect**, the benchmark that tests this.
 
-Phase 0 includes the local environment and MVTec AD validation commands. Real-data acceptance is pending.
+Phases 0 and 1 cover the environment, MVTec AD validation, geometry and ground truth. Real-data acceptance is pending.
 
 | File | What it is |
 | --- | --- |
@@ -15,7 +15,7 @@ Development and smoke tests run on an 8 GB RTX 2060 Super; every reported number
 ## Getting started
 
 Use Python 3.10+ in a fresh virtual environment. Run commands from the repository root.
-Activate with `.venv\\Scripts\\Activate.ps1` on Windows or `source .venv/bin/activate` on Linux after creating the environment.
+After creating the environment, activate it with `.\.venv\Scripts\Activate.ps1` on Windows or `source .venv/bin/activate` on Linux.
 
 ```sh
 python -m venv .venv
@@ -37,3 +37,21 @@ python -m caliper.cli check-data --data mvtec_ad
 ```
 
 This validates the tree and counts files. On first success it fixes 10 anomalous and 5 good test images per category in `configs/machine/dev_subset.json`. Never regenerate the manifest. For synthetic fixtures use a temporary working directory with separate configs, as in the tests.
+
+## Build and inspect ground truth
+
+```sh
+python -m caliper.cli build-gt --data mvtec_ad --machine dev
+python -m caliper.cli objectmask-sheet --data mvtec_ad --category metal_nut
+python -m caliper.cli gt-sheet --data mvtec_ad
+```
+
+- `build-gt` writes `$CALIPER_DATA/_derived/gt/mvtec_ad.parquet`. It prints the tiny-only count and per-category distributions. Rebuilding replaces this table, so use a separate data root per machine.
+- `objectmask-sheet` previews the selected images. The full human check uses 20 images per category on the lab PC with `--machine lab`. Category overrides live in `configs/data/mvtec_ad.yaml`. Derived masks are cached under `_derived/objectmask/classical/`.
+- `gt-sheet` draws measurements on ten seeded examples. Both commands write PNGs to `_derived/sheets/<profile>/`. Cyan marks the estimated object, orange the annotated defect. A dash means undefined.
+
+### Measurement conventions
+
+At native resolution, Feret uses pixel centres. Components smaller than 16 pixels contribute to area only. A nonempty anomalous mask with no counted component has `tiny_only=true`. An empty anomalous annotation raises an error. Edge distance uses the closest inner boundary pixel centre. Texture ratios use image width and area, with no edge distance.
+
+The size band uses the Feret diameter of the component largest by area, including tiny-only defects. Good images have no size band. Skeleton lengths are provisional. The `_eroded` and `_dilated` columns use a two-pixel defect perturbation. Each `_object_*_delta` is the perturbed ratio minus the original, holding the defect fixed. Object disks include integer offsets within 2% of the original object Feret diameter. Undefined changes are null.
