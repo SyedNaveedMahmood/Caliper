@@ -11,7 +11,7 @@ Approved amendments to the draft plan
 
 ## Implementation choices
 
-- Only the CPU and development dependencies are installed. Later research packages are optional. The current environment reports the NVIDIA driver's CUDA compatibility separately and leaves unavailable Torch, Torch CUDA and Transformers versions null.
+- The initial environment used only CPU and development dependencies. The optional DINOv2 diagnostic adds CUDA PyTorch, torchvision, scikit-learn and threadpoolctl. Model inference is fp16 and PCA is float32. The environment report separates the NVIDIA driver's CUDA compatibility from the Torch CUDA build.
 - The §4.1 VisA, LOCO, system and question YAML files reserve names only. The only active dataset is MVTec AD. No unverified layout for another dataset is used.
 - The default seed is 0. Edge distances use the nearest inner boundary pixel centre. The size band uses the largest component by area including tiny-only cases, and is null for good images. Object perturbations include lattice offsets within the exact fractional radius. An empty anomaly annotation fails validation instead of qualifying as tiny.
 
@@ -25,6 +25,17 @@ The lab PC must use the [official MVTec AD download](https://www.mvtec.com/resea
 
 The first successful real-data `check-data` fixed the §4.4 manifest for `metal_nut`, `hazelnut` and `carpet` only. Each contributes ten anomalous and five good test images. Do not regenerate this manifest.
 
+## Localised geometry and object-mask checks
+
+The geometric benchmark covers **localised defects only**. In the first real-data check, flip annotations traced almost the entire nut. The classical foreground also omitted parts of cracked shells. Raw measurements can therefore exceed one. They remain unclipped, with no union of object and defect masks and no change to object normalisation.
+
+- Only `metal_nut/flip` has a human decision of `geometry_valid=false`. All other defect types are unset. The annotation-only contact sheet goes beyond the fixed subset solely for the requested human review. Each group uses three distinct samples seeded by the configured seed, category and type.
+- The proposed whole-object guard uses original area ratio ≥ 0.5. A rejected type or a whole-object image is presence-only. A failed object mask excludes ratios and edge distances while leaving eligible counts intact. The Phase 1 table stores these exclusions without generating questions. The thresholds are provisional as of 2026-12-16 and need review on full data.
+- The outside fraction includes every annotated pixel. It is null without a defect. The area deviation is signed relative to that backend's train/good median in the same category. Outside fraction above 2%, absolute deviation above 25% or a component count other than one fails the mask. No check changes a mask. Texture-only object checks are null. Edge distance uses the inner boundary pixel centres defined in §3.1.
+- The diagnostic processes all train/good images of the two requested object categories in addition to the fixed test subset. It computes population CVs without rejecting outliers. No backend is selected. The historical default is unchanged. Both methods can miss a bent region beyond the visible part. Coarse patch expansion can also include background, so a valid mask still requires visual review.
+- Verified the [AnomalyDINO implementation](https://github.com/dammsi/AnomalyDINO/blob/dd35b0f1f6ff6146d196fe4efd3457a58ebcb1e0/src/backbones.py#L106-L178) before implementing the foreground step. This is an independent implementation with a fixed PCA seed, native nearest-neighbour expansion and the upstream flattened morphology. The [reference category defaults](https://github.com/dammsi/AnomalyDINO/blob/dd35b0f1f6ff6146d196fe4efd3457a58ebcb1e0/src/utils.py#L125-L144) skip metal nuts. Both categories use PCA here for the requested comparison. No kNN system was implemented.
+- The initial checkpoint transfer stalled. Retried with byte ranges against [Meta's ViT-S/14 checkpoint](https://dl.fbaipublicfiles.com/dinov2/dinov2_vits14/dinov2_vits14_pretrain.pth) and verified the file length and multipart ETag. SHA-256 was `b938bf1bc15cd2ec0feacfe3a1bb553fe8ea9ca46a7e1d8d00217f29aef60cd9`. Inference used native PyTorch attention without optional xFormers. The weights and all data-derived diagnostics stay local.
+
 ## Pending validation
 
-The real-image ground-truth build, tiny-only acceptance check, category distributions and human inspection of ten GT overlays remain pending. No full lab environment check or human object-mask review has run.
+The real dev build and opt-in check passed, including the tiny-only acceptance rule. Human review of the defect types, GT overlays and backend choice remains open. The 20-image object-mask review per category and full environment check belong on the lab PC.
