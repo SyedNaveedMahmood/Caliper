@@ -84,16 +84,20 @@ All quantities are relative, so no millimetre calibration is needed. Computed on
 | `length_ratio` | Longest defect length | Maximum Feret diameter over counted defect components, divided by `ref_length` | 0 to about 1 |
 | `area_ratio` | Defect area | Defect pixels divided by `ref_area` | 0 to 1 |
 | `count` | Number of defects | Number of 8-connected defect components with area of at least `min_component_px` | 0, 1, 2, ... |
-| `edge_distance_ratio` | Distance to the part edge | Minimum, over pixels of counted defect components, of the Euclidean distance to the object boundary, divided by `ref_length`. Object categories only | 0 to about 0.5 |
+| `edge_distance_ratio` | Distance to the part edge | Minimum Euclidean distance from any counted defect pixel centre to any inner object boundary pixel centre, divided by the object's maximum Feret diameter. Object categories only | 0 to about 0.5 |
 
 Normalisers:
 
 - **Object categories:** `ref_length` = maximum Feret diameter of the object mask; `ref_area` = object-mask pixel count.
 - **Texture categories** (MVTec AD: carpet, grid, leather, tile, wood): `ref_length` = image width in pixels; `ref_area` = image pixel count. `edge_distance_ratio` is undefined and no question uses it.
 
+For a binary object mask `O`, the inner boundary is `B = O minus erode(O, 1)` (set difference). A radius-one disk includes the centre and four axial neighbours. Thus a foreground pixel belongs to `B` if any axial neighbour is background, including a hole or a position outside the image. Let `D` contain the pixel centres of all counted defect components. Compute `edge_distance_ratio = min(||p - b||₂ for p in D, b in B) / max_feret(O)`. Distances are unsigned and evaluated at native resolution, including defect pixels outside the estimated object. A defect on the inner boundary has distance zero. Return null for textures or no counted defect. An object of zero Feret diameter is invalid.
+
 At native resolution, `min_component_px = 16`. Compute maximum Feret diameter on the convex hull using pixel centres for both defects and objects. Only counted components contribute to length, skeleton length and edge distance. All defect pixels contribute to area. Without counted components the three length and distance ratios are null. An anomaly with only subthreshold components has `tiny_only = true` and is eligible only for presence and area questions. An empty annotation for an anomaly is an error.
 
 Also record, but do not yet use in questions: `skeleton_length_ratio` (provisional skeleton length of the largest counted component by area over `ref_length`), which is a better length for curved scratches.
+
+The geometric benchmark covers localised defects only. `defect_types.<category>.<type>.geometry_valid` in the dataset YAML is a nullable human decision. An unset value means pending review. Only `metal_nut/flip` is currently marked false. Record all raw values. A false label or an original `area_ratio >= 0.5` (the `whole_object` guard, proposed, 2026-12-16, revisit on full data) limits the image to presence. Otherwise an invalid object mask excludes ratio and edge-distance questions, while count can still be used if the component rules allow it. These restrictions intersect with the tiny-only rule. Never use a failed normaliser to form a decision clause.
 
 ### 3.2 Specifications and verdicts
 
@@ -279,10 +283,14 @@ Interface: `object_mask(image, dataset, category, backend) -> np.ndarray | None`
 
 1. `none`: texture categories; returns `None`.
 2. `classical` (default for the pilot): background estimate from image borders, colour distance, Otsu threshold, largest component, hole fill. Cheap, CPU only.
-3. `dinov2_pca`: threshold the first PCA component of DINOv2 patch features (the foreground trick used by AnomalyDINO **(verify in its repository)**).
+3. `dinov2_pca`: AnomalyDINO-style foreground masking, verified against [backbones.py](https://github.com/dammsi/AnomalyDINO/blob/dd35b0f1f6ff6146d196fe4efd3457a58ebcb1e0/src/backbones.py#L106-L178). Use [DINOv2 ViT-S/14](https://github.com/facebookresearch/dinov2/tree/7764ea0f912e53c92e82eb78a2a1631e92725fc8) in fp16, short side 448, bicubic RGB with ImageNet normalisation and trailing crop to whole patches. Fit seeded randomized PCA to the last block's normalized patch tokens in float32. Keep PC1 > 10. If at most 35% of the centre crop (20% margins) passes, use −PC1 > 10. Dilate then close with a 3×3 kernel on the flattened patch column, as in the reference. Restore the grid and expand with nearest neighbours to native size. The [upstream settings](https://github.com/dammsi/AnomalyDINO/blob/dd35b0f1f6ff6146d196fe4efd3457a58ebcb1e0/src/utils.py#L125-L144) mask hazelnuts but skip metal nuts. For this diagnostic, apply the same method to both categories and their training images.
 4. `sam`: a segment-anything model prompted with the image centre; lab PC only.
 
 Caching: object masks are written once to `$CALIPER_DATA/_derived/objectmask/<backend>/...png` and reused.
+
+**Per-image validity (proposed, 2026-12-16).** Leave both masks untouched. Compute `defect_outside_frac` over all defect pixels, including tiny components (null for no defect). Compute `obj_area_dev = ref_area / median_train_good_ref_area - 1` using the same category and backend. Require one 8-connected object component, outside fraction ≤ 0.02 when defined and absolute area deviation ≤ 0.25. A failed check sets `objectmask_valid=false`. Textures have null object checks. No fallback to image width for objects. Report failures separately on the fixed subset and train/good. Report median and population coefficient of variation (standard deviation divided by mean) of training reference length and area for diagnosis only. Count zero edge distances on all anomalous subset images before eligibility filters. Do not use these diagnostics to tune parameters.
+
+The dev review also samples three distinct images per defect type with the configured seed, independent of the fixed subset. It draws annotations only and leaves the human flags unset. This review and the two object categories' train/good diagnostics are the only additional data access for this phase.
 
 **Quality check (human, 20 images per category on the lab PC with full data).** The 15-image dev subset is for testing the sheet command only. To review masks, write an overlay contact sheet with `python -m caliper.cli objectmask-sheet --data mvtec_ad --category metal_nut`. A category whose masks are visibly wrong on more than 2 of 20 images is either switched to another backend or treated as a texture category (image-width normaliser), and that choice is recorded in `configs/data/<dataset>.yaml`.
 
@@ -293,6 +301,8 @@ Sensitivity check: recompute `length_ratio` and `area_ratio` with the object mas
 `python -m caliper.cli build-gt --data mvtec_ad --machine <profile>` writes `$CALIPER_DATA/_derived/gt/<dataset>.parquet`, one row per test image:
 
 `image_id, dataset, category, defect_type, is_good, height, width, normalizer, objectmask_backend, {q}, {q}_eroded, {q}_dilated` for each quantity `q`, plus `largest_component_area_px`, `size_band` (section 10.3), boolean `tiny_only`, and `{length_ratio,area_ratio}_object_{eroded,dilated}_delta` (section 5.3). The three `skeleton_length_ratio` columns are provisional. Defect perturbations use a 2-pixel disk with the object fixed. Object perturbations keep the defect fixed. Good images have `tiny_only = false`.
+
+Additional columns are nullable boolean `geometry_valid`, boolean `whole_object`, nullable float `defect_outside_frac` and `obj_area_dev`, nullable boolean `object_connected` and `objectmask_valid`, float `ref_length` and `ref_area`, and eligibility indicators `presence_only`, `count_eligible`, `area_eligible`, `length_eligible` and `edge_eligible`. Eligibility indicates which quantities can enter later questions under known exclusions. Unset defect types still require human review. Good-image controls have no defect type decision. See sections 3.1 and 5.3.
 
 **Acceptance:** unit tests pass; on the `dev` subset every anomalous image has `count >= 1` or `tiny_only = True`. Print the tiny-only total and the distribution of each quantity per category. A human looks at 10 random overlays with the numbers drawn on them (`gt-sheet` command).
 
