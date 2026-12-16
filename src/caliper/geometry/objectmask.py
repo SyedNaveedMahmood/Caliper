@@ -7,11 +7,18 @@ from caliper.config import Config
 from caliper.constants import CONNECTIVITY
 from caliper.data.images import read_png, write_png
 from caliper.data.mvtec_ad import Sample
+from caliper.geometry.dino import DinoMask
 
 
-def object_mask(image: np.ndarray, dataset: str, category: str, backend: str) -> np.ndarray | None:
+def object_mask(
+    image: np.ndarray, dataset: str, category: str, backend: str, *, dino: DinoMask | None = None
+) -> np.ndarray | None:
     if backend == "none":
         return None
+    if backend == "dinov2_pca":
+        if dino is None:
+            raise ValueError("Supply a seeded DinoMask for dinov2_pca")
+        return dino(image)
     if backend != "classical":
         raise ValueError(f"Unsupported object-mask backend: {backend}")
     if image.ndim == 2:
@@ -33,19 +40,23 @@ def object_mask(image: np.ndarray, dataset: str, category: str, backend: str) ->
     return padded[1:-1, 1:-1] != 2
 
 
-def cached_object_mask(image: np.ndarray, sample: Sample, config: Config) -> np.ndarray | None:
+def cached_object_mask(
+    image: np.ndarray, sample: Sample, config: Config, *, dino: DinoMask | None = None
+) -> np.ndarray | None:
     backend = config.backend(sample.category)
     if backend == "none":
         return None
-    if backend != "classical":
+    if backend not in {"classical", "dinov2_pca"}:
         raise ValueError(f"Unsupported object-mask backend: {backend}")
     path = config.root / "_derived" / "objectmask" / backend / sample.image_id
     if path.exists():
         mask = read_png(path) > 0
-        if mask.shape != image.shape[:2] or mask.sum() < 2:
+        if mask.shape != image.shape[:2] or (backend == "classical" and mask.sum() < 2):
             raise ValueError(f"Invalid cached object mask: {path}")
         return mask
-    mask = object_mask(image, config.dataset, sample.category, backend)
+    if backend == "dinov2_pca" and dino is None:
+        dino = DinoMask(config.seed)
+    mask = object_mask(image, config.dataset, sample.category, backend, dino=dino)
     if mask is not None:
         write_png(path, mask.astype(np.uint8) * 255, exclusive=True)
     return mask

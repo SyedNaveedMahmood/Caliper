@@ -10,6 +10,7 @@ dependencies = ["numpy", "opencv-python", "scikit-image", "PyYAML", "pyarrow"]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
+dino = ["torch", "torchvision", "scikit-learn", "threadpoolctl"]
 research = [
   "torch", "torchvision", "transformers", "accelerate", "bitsandbytes",
   "qwen-vl-utils", "peft", "scipy", "pandas", "tqdm",
