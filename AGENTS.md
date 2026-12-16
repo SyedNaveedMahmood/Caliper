@@ -10,7 +10,7 @@ Research code for **Caliper** (an MLLM that measures an industrial defect before
 - `experimental_plan.md`: how to build and run it, phase by phase, with schemas, commands and acceptance criteria.
 - `AGENTS.md`: how to work here.
 
-**Current state: only these documents exist. No code has been written and nothing has been run.** Start at phase 0 of `experimental_plan.md`.
+See the README for implementation status and `experimental_plan.md` for acceptance criteria.
 
 Precedence when documents disagree: `AGENTS.md` for working rules; `proposal.md` for scientific content; `experimental_plan.md` for everything else. If you find a contradiction, stop and report it; do not pick a side silently.
 
@@ -67,7 +67,7 @@ On `lab` the first action is `env-report --machine lab`, then fill `configs/mach
 - **One code path for both machines.** Differences between `dev` and `lab` are config values only. No `if profile == "dev"` in library code.
 - **Determinism.** Every stochastic step takes an explicit seed from config. Question generation must be byte-identical for the same inputs and seed. Set `torch`, `numpy` and `random` seeds in the runner.
 - **Paths** via `pathlib`; the code must run on both Windows and Linux. No shell-specific commands inside Python; no Makefile-only workflows.
-- **Geometry** in `geometry/hard.py` is NumPy and OpenCV only, CPU, no torch. `geometry/soft.py` is torch only. They are tested against each other.
+- **Geometry** in `geometry/hard.py` uses NumPy and OpenCV on CPU, except for `skimage.morphology.skeletonize` for provisional skeleton length. No torch. `geometry/soft.py` is torch only. They are tested against each other.
 - **Third-party research code** is not copied in. Reimplement the small part needed (as with the patch-kNN tool) or ask before adding a submodule. Name reimplementations honestly ("AnomalyDINO-style"), never as the original.
 - Keep dependencies few. Adding a package needs a one-line justification in the commit message.
 
@@ -76,8 +76,8 @@ On `lab` the first action is `env-report --machine lab`, then fill `configs/mach
 - Dataset root: `$CALIPER_DATA` (default `./data`). Expected trees are in section 4.3 of the plan. An adapter that finds a different tree raises an error naming the missing path; it does not guess.
 - Derived artefacts (object masks, feature caches) go under `$CALIPER_DATA/_derived/` and are safe to delete.
 - `image_id` is the POSIX-style path relative to `$CALIPER_DATA`, for example `mvtec_ad/metal_nut/test/scratch/004.png`. It is the join key everywhere.
-- The `dev` subset is fixed in `configs/machine/dev_subset.json`. Never regenerate it.
-- Question files and ground-truth tables are generated artefacts. They live in `runs/` or `$CALIPER_DATA/_derived/`, not in git, until a human decides how the benchmark is released.
+- Create `configs/machine/dev_subset.json` once from real MVTec AD only. Never regenerate it. Tests use temporary manifests. The 20-image object-mask review runs on full lab data.
+- Write ground truth to `$CALIPER_DATA/_derived/gt/<dataset>.parquet` using the component, `tiny_only` and sensitivity rules in plan sections 3.1 and 5.4. Question files and ground-truth tables are generated artefacts. They live in `runs/` or `$CALIPER_DATA/_derived/`, not in git, until a human decides how the benchmark is released.
 
 ## 7. Run outputs
 

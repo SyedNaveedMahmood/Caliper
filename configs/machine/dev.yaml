@@ -1,0 +1,13 @@
+profile: dev
+seed: 0
+refuse_dirty: false
+subset:
+  categories: [metal_nut, hazelnut, carpet]
+  defects: 10
+  good: 5
+  manifest: configs/machine/dev_subset.json
+model:
+  dtype: float16
+  quantization: nf4
+  batch_size: 1
+  max_pixels: 200704
