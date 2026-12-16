@@ -1,5 +1,6 @@
 """Native-resolution, one-row-per-image ground truth (plan §5.4)."""
 
+from dataclasses import asdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -11,8 +12,10 @@ from caliper.config import Config
 from caliper.constants import OBJECT_RADIUS_FRACTION, SIZE_BOUNDS
 from caliper.data.images import defect_mask, read_png
 from caliper.data.mvtec_ad import Sample
+from caliper.geometry.dino import DinoMask
 from caliper.geometry.hard import Measurement, dilate, erode, max_feret, measure
 from caliper.geometry.objectmask import cached_object_mask
+from caliper.geometry.validity import check_mask, eligibility, training_references
 
 QUANTITIES = ("length_ratio", "area_ratio", "count", "edge_distance_ratio", "skeleton_length_ratio")
 DIRECTIONS = (("eroded", erode), ("dilated", dilate))
@@ -38,6 +41,24 @@ def schema() -> pa.Schema:
         [
             pa.field("is_good", pa.bool_(), nullable=False),
             pa.field("tiny_only", pa.bool_(), nullable=False),
+            pa.field("geometry_valid", pa.bool_()),
+            pa.field("defect_outside_frac", pa.float64()),
+            pa.field("obj_area_dev", pa.float64()),
+            pa.field("object_connected", pa.bool_()),
+            pa.field("objectmask_valid", pa.bool_()),
+            pa.field("ref_length", pa.float64(), nullable=False),
+            pa.field("ref_area", pa.float64(), nullable=False),
+            *[
+                pa.field(key, pa.bool_(), nullable=False)
+                for key in (
+                    "whole_object",
+                    "presence_only",
+                    "count_eligible",
+                    "area_eligible",
+                    "length_eligible",
+                    "edge_eligible",
+                )
+            ],
             pa.field("height", pa.int32(), nullable=False),
             pa.field("width", pa.int32(), nullable=False),
             pa.field("largest_component_area_px", pa.int64(), nullable=False),
@@ -92,19 +113,35 @@ def _sensitivity(m: Measurement, obj: np.ndarray | None) -> dict[str, float | No
     return result
 
 
-def make_row(config: Config, sample: Sample) -> dict:
+def make_row(
+    config: Config,
+    sample: Sample,
+    *,
+    median_area: float | None = None,
+    dino: DinoMask | None = None,
+) -> dict:
     image = read_png(config.root / sample.image_id, color=True)
     height, width = image.shape[:2]
     defect = defect_mask(sample, (height, width))
-    obj = cached_object_mask(image, sample, config)
+    dino = dino or DinoMask(config.seed)
+    obj = cached_object_mask(image, sample, config, dino=dino)
+    if obj is not None and median_area is None:
+        median_area, _ = training_references(config, sample.category, dino)
+    checks = check_mask(defect, obj, median_area)
     m = measure(defect, obj)
+    tiny = not sample.is_good and m.count == 0 and m.largest_component_area_px > 0
+    flag = None if sample.is_good else config.geometry_valid(sample.category, sample.defect_type)
     row = {
         "image_id": sample.image_id,
         "dataset": config.dataset,
         "category": sample.category,
         "defect_type": sample.defect_type,
         "is_good": sample.is_good,
-        "tiny_only": not sample.is_good and m.count == 0 and 0 < m.largest_component_area_px,
+        "tiny_only": tiny,
+        "ref_length": m.ref_length,
+        "ref_area": m.ref_area,
+        **asdict(checks),
+        **eligibility(flag, m.area_ratio, tiny, checks.objectmask_valid, is_good=sample.is_good),
         "height": height,
         "width": width,
         "normalizer": "image_width" if obj is None else "object_feret",
@@ -127,6 +164,8 @@ def _summary(rows: list[dict]) -> None:
     for category in sorted({r["category"] for r in rows}):
         group = [r for r in rows if r["category"] == category]
         print(f"{category} (n={len(group)}, tiny_only={sum(r['tiny_only'] for r in group)})")
+        print("  Invalid object masks:", sum(r["objectmask_valid"] is False for r in group))
+        print("  Presence only:", sum(r["presence_only"] for r in group))
         for q in QUANTITIES:
             values = [r[q] for r in group if r[q] is not None]
             stats = "undefined"
@@ -138,7 +177,13 @@ def _summary(rows: list[dict]) -> None:
 
 
 def build_gt(config: Config, samples: tuple[Sample, ...]) -> Path:
-    rows = [make_row(config, sample) for sample in samples]
+    dino = DinoMask(config.seed)
+    medians = {
+        category: training_references(config, category, dino)[0]
+        for category in sorted({s.category for s in samples})
+        if config.backend(category) != "none"
+    }
+    rows = [make_row(config, s, median_area=medians.get(s.category), dino=dino) for s in samples]
     table = pa.Table.from_pylist(rows, schema=schema())
     path = table_path(config)
     path.parent.mkdir(parents=True, exist_ok=True)

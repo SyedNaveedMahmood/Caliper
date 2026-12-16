@@ -2,3 +2,8 @@ dataset: mvtec_ad
 textures: [carpet, grid, leather, tile, wood]
 default_backend: classical
 category_backends: {}
+# Omitted types are pending human review. Never infer a type label from a mask.
+defect_types:
+  metal_nut:
+    flip:
+      geometry_valid: false

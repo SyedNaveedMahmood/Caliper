@@ -26,8 +26,12 @@ class Config:
     textures: tuple[str, ...] = ()
     default_backend: str = "classical"
     category_backends: dict[str, str] = field(default_factory=dict)
+    defect_types: dict[str, dict[str, dict[str, bool | None]]] = field(default_factory=dict)
     model: dict = field(default_factory=dict)
     task: dict = field(default_factory=dict)
+
+    def geometry_valid(self, category: str, defect_type: str) -> bool | None:
+        return self.defect_types.get(category, {}).get(defect_type, {}).get("geometry_valid")
 
     def backend(self, category: str) -> str:
         default = "none" if category in self.textures else self.default_backend
@@ -73,6 +77,11 @@ def load_config(machine: str = "dev", data: str | None = None, task: Path | None
             raise ValueError("Invalid subset sizes or categories")
         raw["subset"] = subset
     raw["textures"] = tuple(raw.get("textures", ()))
+    for category, types in raw.get("defect_types", {}).items():
+        for name, settings in types.items():
+            flag = settings.get("geometry_valid")
+            if flag is not None and type(flag) is not bool:
+                raise ValueError(f"Expected nullable boolean geometry_valid for {category}/{name}")
     fields = Config.__dataclass_fields__
     nested = raw.pop("task", {})
     if not isinstance(nested, dict):
