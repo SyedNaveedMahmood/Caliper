@@ -12,7 +12,7 @@ from caliper.runlog import create_run
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m caliper.cli")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("env-report", "check-data"):
+    for name in ("env-report", "check-data", "build-gt"):
         command = commands.add_parser(name)
         command.add_argument("--machine", choices=("dev", "lab"), default="dev")
         if name == "env-report":
@@ -27,6 +27,11 @@ def main(argv: list[str] | None = None) -> int:
             print(path.read_text(encoding="utf-8"), path)
             return 0
         data = MVTecAD.load(config)
+        if args.command == "build-gt":
+            from caliper.ground_truth import build_gt
+
+            print(build_gt(config, data.samples))
+            return 0
         good = sum(s.is_good for s in data.samples)
         print(
             f"train/good files: {data.train_good_count}, selected test: {len(data.samples)}, "

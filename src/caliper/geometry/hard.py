@@ -54,21 +54,23 @@ def components(mask: np.ndarray, min_px: int) -> list[np.ndarray]:
     return [labels == i for i, row in enumerate(stats, 1) if row[cv2.CC_STAT_AREA] >= min_px]
 
 
-def _morph(mask: np.ndarray, r: int, op: int) -> np.ndarray:
+def _morph(mask: np.ndarray, r: float, op: int) -> np.ndarray:
     if r < 0:
         raise ValueError("Disk radius cannot be negative")
-    y, x = np.ogrid[-r : r + 1, -r : r + 1]
+    # Use the exact fractional radius for object sensitivity on a pixel lattice.
+    extent = int(r)
+    y, x = np.ogrid[-extent : extent + 1, -extent : extent + 1]
     kernel = (x * x + y * y <= r * r).astype(np.uint8)
     return cv2.morphologyEx(
         _binary(mask), op, kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0
     ).astype(bool)
 
 
-def erode(mask: np.ndarray, r: int = NOISE_RADIUS_PX) -> np.ndarray:
+def erode(mask: np.ndarray, r: float = NOISE_RADIUS_PX) -> np.ndarray:
     return _morph(mask, r, cv2.MORPH_ERODE)
 
 
-def dilate(mask: np.ndarray, r: int = NOISE_RADIUS_PX) -> np.ndarray:
+def dilate(mask: np.ndarray, r: float = NOISE_RADIUS_PX) -> np.ndarray:
     return _morph(mask, r, cv2.MORPH_DILATE)
 
 
