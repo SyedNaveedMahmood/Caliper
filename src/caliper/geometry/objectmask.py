@@ -3,7 +3,7 @@
 import cv2
 import numpy as np
 
-from caliper.config import Config
+from caliper.config import Config, load_config
 from caliper.constants import CONNECTIVITY
 from caliper.data.images import read_png, write_png
 from caliper.data.mvtec_ad import Sample
@@ -17,7 +17,7 @@ def object_mask(
         return None
     if backend == "dinov2_pca":
         if dino is None:
-            raise ValueError("Supply a seeded DinoMask for dinov2_pca")
+            dino = DinoMask(load_config(data=dataset).seed)
         return dino(image)
     if backend != "classical":
         raise ValueError(f"Unsupported object-mask backend: {backend}")
