@@ -12,11 +12,11 @@ from caliper.config import load_config
 def test_merge(tmp_path, monkeypatch):
     monkeypatch.setenv("CALIPER_DATA", str(tmp_path))
     task = tmp_path / "task.yaml"
-    task.write_text("model:\n  batch_size: 2\nseed: 42\nmode: example\n")
+    task.write_text("model:\n  batch_size: 2\nseed: 42\nmode: example\ntask:\n  name: local\n")
     config = load_config("dev", "mvtec_ad", task)
     assert config.model["batch_size"] == 2 and config.model["dtype"] == "float16"
     assert config.root == tmp_path and config.seed == 42
-    assert config.task == {"mode": "example"}
+    assert config.task == {"mode": "example", "name": "local"}
     assert config.backend("carpet") == "none"
     assert config.backend("metal_nut") == "classical"
     assert load_config().model["batch_size"] == 1
@@ -67,3 +67,15 @@ def test_gpu_metadata_without_torch(monkeypatch):
     info = runlog.environment(load_config())
     assert info["vram_mib"] == 8192 and info["bf16_supported"] is False
     assert info["dirty"] is False
+
+
+def test_driver_version_without_torch(monkeypatch):
+    def query(*args):
+        if "-x" in args:
+            return "<nvidia_smi_log><cuda_umd_version>13.4</cuda_umd_version></nvidia_smi_log>"
+        return None
+
+    monkeypatch.setattr(runlog, "_query", query)
+    monkeypatch.setattr(runlog, "_version", lambda name: None)
+    info = runlog.environment(load_config())
+    assert info["cuda_driver_version"] == "13.4" and info["cuda"] is None

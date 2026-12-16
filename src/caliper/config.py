@@ -74,5 +74,8 @@ def load_config(machine: str = "dev", data: str | None = None, task: Path | None
         raw["subset"] = subset
     raw["textures"] = tuple(raw.get("textures", ()))
     fields = Config.__dataclass_fields__
-    raw["task"] = {key: raw.pop(key) for key in list(raw) if key not in fields}
+    nested = raw.pop("task", {})
+    if not isinstance(nested, dict):
+        raise TypeError("Expected a task mapping")
+    raw["task"] = _merge(nested, {key: raw.pop(key) for key in list(raw) if key not in fields})
     return Config(root=Path(os.environ.get("CALIPER_DATA") or "data").resolve(), **raw)

@@ -4,6 +4,7 @@ import hashlib
 import json
 import platform
 import subprocess
+import xml.etree.ElementTree as ET
 from dataclasses import asdict
 from datetime import datetime, timezone
 from importlib import metadata
@@ -41,6 +42,7 @@ def environment(config: Config) -> dict:
         "torch": _version("torch"),
         "transformers": _version("transformers"),
         "cuda": None,
+        "cuda_driver_version": None,
         "gpu": None,
         "vram_mib": None,
         "bf16_supported": None,
@@ -60,6 +62,16 @@ def environment(config: Config) -> dict:
         )
         if capability.replace(".", "", 1).isdigit():
             info["bf16_supported"] = float(capability) >= 8
+    # Driver compatibility is distinct from the CUDA version used to build torch.
+    xml = _query("nvidia-smi", "-q", "-x")
+    if xml:
+        try:
+            report = ET.fromstring(xml)
+            info["cuda_driver_version"] = report.findtext("cuda_umd_version") or report.findtext(
+                "cuda_version"
+            )
+        except ET.ParseError:
+            pass
     if info["torch"]:
         try:
             import torch
